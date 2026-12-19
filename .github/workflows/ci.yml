@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+  pull_request:
+
+jobs:
+  swift-core-tests:
+    name: Swift Core Tests (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run swift test
+        run: swift test --enable-test-discovery
+
+  ios-simulator-build:
+    name: iOS Simulator Build & Test
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test for iOS Simulator
+        run: |
+          xcodebuild test \
+            -scheme OpenRUM-Package \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -skipPackagePluginValidation
