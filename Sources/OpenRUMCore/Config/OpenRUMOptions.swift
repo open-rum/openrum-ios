@@ -1,9 +1,11 @@
 import Foundation
 
-public final class OpenRUMOptions: @unchecked Sendable {
+@objc(OpenRUMOptions)
+@objcMembers
+public final class OpenRUMOptions: NSObject, @unchecked Sendable {
     public var dsn: String = ""
     public var environment: String = "production"
-    public var release: String?
+    @objc(releaseName) public var release: String?
     public var dist: String?
     public var sampleRate: Double = 1.0
     public var errorSampleRate: Double = 1.0
@@ -16,11 +18,16 @@ public final class OpenRUMOptions: @unchecked Sendable {
     public var hangThresholdSeconds: TimeInterval = 2.0
     public var enableAutomaticCrashReporting: Bool = true
     public var enableAppHangDetection: Bool = true
+    public var enableOOMDetection: Bool = true
     public var enableMetricKit: Bool = true
     public var enableMobileVitals: Bool = true
+    public var enableAutomaticScreenTracking: Bool = false
+    public var enableSystemBreadcrumbs: Bool = true
     public var tracePropagationTargets: [String] = []
-    public var beforeSend: (@Sendable (OpenRUMEvent) -> OpenRUMEvent?)?
+    @nonobjc public var beforeSend: (@Sendable (OpenRUMEvent) -> OpenRUMEvent?)?
     public var debug: Bool = false
 
-    public init() {}
+    public override init() {
+        super.init()
+    }
 }

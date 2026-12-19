@@ -36,19 +36,20 @@ final class SignalHandler {
         }
     }
 
-    static func deliverPendingSignalCrash(cacheDirectory: URL, to client: OpenRUMClient) {
+    @discardableResult
+    static func deliverPendingSignalCrash(cacheDirectory: URL, to client: OpenRUMClient) -> Bool {
         let markerURL = cacheDirectory.appendingPathComponent("signal_crash.raw")
         guard FileManager.default.fileExists(atPath: markerURL.path),
               let content = try? String(contentsOf: markerURL, encoding: .utf8)
         else {
-            return
+            return false
         }
         let attrs = try? FileManager.default.attributesOfItem(atPath: markerURL.path)
         let crashDate = (attrs?[.modificationDate] as? Date) ?? Date()
         try? FileManager.default.removeItem(at: markerURL)
 
         let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        guard let firstLine = lines.first, !firstLine.isEmpty else { return }
+        guard let firstLine = lines.first, !firstLine.isEmpty else { return false }
         let signalName = firstLine.hasPrefix("SIGNAL:") ? String(firstLine.dropFirst(7)) : "UNKNOWN"
         let stack = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -60,6 +61,7 @@ final class SignalHandler {
             mechanism: "ios.signal",
             timestamp: crashDate
         )
+        return true
     }
 
     private static func handleSignal(_ sig: Int32) {

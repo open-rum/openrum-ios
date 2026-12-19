@@ -17,10 +17,13 @@ final class DeviceInfoProvider: @unchecked Sendable {
         self.cachedMappingUUID = Self.mainBinaryUUID()
     }
 
-    func updateNetworkType(_ type: String) {
+    @discardableResult
+    func updateNetworkType(_ type: String) -> String {
         lock.lock()
+        let previous = networkType
         networkType = type
         lock.unlock()
+        return previous
     }
 
     func updateInForeground(_ foreground: Bool) {

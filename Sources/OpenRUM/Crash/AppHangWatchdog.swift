@@ -65,10 +65,12 @@ final class AppHangWatchdog: @unchecked Sendable {
         lock.unlock()
 
         if shouldReport {
+            let mainStack = MainThreadBacktrace.captureMainThreadStack()
+                ?? Thread.callStackSymbols.joined(separator: "\n")
             client?.captureError(
                 name: "AppHang",
                 message: String(format: "Main thread unresponsive for %.1fs", thresholdSeconds),
-                stack: Thread.callStackSymbols.joined(separator: "\n"),
+                stack: mainStack,
                 handled: true,
                 mechanism: "ios.app_hang",
                 timestamp: now

@@ -41,6 +41,8 @@ public enum OpenRUM {
     private static var lifecycleTracker: LifecycleTracker?
     private static var hangWatchdog: AppHangWatchdog?
     private static var metricKitObserver: MetricKitObserver?
+    private static var oomDetector: OOMDetector?
+    private static var systemBreadcrumbs: SystemBreadcrumbTracker?
     private static var appStartTracker: AppStartTracker?
     private static var frameTracker: FrameMetricsTracker?
 
@@ -95,18 +97,64 @@ public enum OpenRUM {
         self.deviceInfo = infoProvider
         OpenRUMURLProtocol.attach(client: newClient)
 
+        // Register the main Mach thread for real main-thread hang backtrace capture.
+        if Thread.isMainThread {
+            MainThreadBacktrace.registerCurrentThreadAsMain()
+        } else {
+            DispatchQueue.main.async {
+                MainThreadBacktrace.registerCurrentThreadAsMain()
+            }
+        }
+
         // Deliver any POSIX signal crash written during a previous dying process.
-        SignalHandler.deliverPendingSignalCrash(cacheDirectory: cacheDir, to: newClient)
+        let hadSignalCrash = SignalHandler.deliverPendingSignalCrash(cacheDirectory: cacheDir, to: newClient)
+
+        let appCtx = infoProvider.appContext()
+        let devCtx = infoProvider.deviceContext()
+        let detector = OOMDetector(
+            cacheDirectory: cacheDir,
+            appVersion: "\(appCtx.versionName ?? "")(\(appCtx.versionCode ?? ""))",
+            osVersion: devCtx.osVersion ?? ""
+        )
+        if options.enableOOMDetection {
+            detector.checkPreviousLaunchAndStart(client: newClient, hadSignalCrash: hadSignalCrash)
+        }
+        self.oomDetector = detector
 
         if options.enableAutomaticCrashReporting {
-            ExceptionHandler.install(client: newClient)
+            ExceptionHandler.install(client: newClient) {
+                detector.markCrashDetected()
+            }
             SignalHandler.install(cacheDirectory: cacheDir)
         }
 
+        if options.enableAutomaticScreenTracking {
+            ViewControllerTracker.start { route, title in
+                OpenRUM.setScreen(route, title: title)
+            }
+        }
+
+        let sysBreadcrumbs = SystemBreadcrumbTracker()
+        if options.enableSystemBreadcrumbs || options.enableOOMDetection {
+            sysBreadcrumbs.start(breadcrumbs: newClient.breadcrumbs) {
+                detector.markCleanExit()
+            }
+        }
+        self.systemBreadcrumbs = sysBreadcrumbs
+
         let monitor = NetworkMonitor()
         monitor.start { online, networkType in
-            infoProvider.updateNetworkType(networkType)
+            let previous = infoProvider.updateNetworkType(networkType)
             newClient.setOnline(online)
+            if options.enableSystemBreadcrumbs, previous != "unknown", previous != networkType {
+                newClient.breadcrumbs.add(
+                    Breadcrumb(
+                        category: "device.network",
+                        message: "Network changed to \(networkType)",
+                        level: .info
+                    )
+                )
+            }
         }
         self.networkMonitor = monitor
 
@@ -136,6 +184,7 @@ public enum OpenRUM {
         lifecycle.start(
             onForeground: {
                 infoProvider.updateInForeground(true)
+                detector.markForeground(true)
                 newClient.sessions.willEnterForeground()
                 self.hangWatchdog?.setPaused(false)
                 if options.enableMobileVitals {
@@ -147,6 +196,7 @@ public enum OpenRUM {
             },
             onBackground: {
                 infoProvider.updateInForeground(false)
+                detector.markForeground(false)
                 newClient.sessions.didEnterBackground()
                 self.hangWatchdog?.setPaused(true)
                 if options.enableMobileVitals {
@@ -177,6 +227,10 @@ public enum OpenRUM {
     }
 
     public static func setScreen(_ route: String, title: String? = nil) {
+        lock.lock()
+        let detector = oomDetector
+        lock.unlock()
+        detector?.markScreen(route)
         activeClient?.setScreen(route: route, title: title)
     }
 
@@ -230,6 +284,9 @@ public enum OpenRUM {
         let watchdog = hangWatchdog
         hangWatchdog = nil
         metricKitObserver = nil
+        oomDetector = nil
+        let sysBreadcrumbs = systemBreadcrumbs
+        systemBreadcrumbs = nil
         appStartTracker = nil
         let frames = frameTracker
         frameTracker = nil
@@ -237,6 +294,8 @@ public enum OpenRUM {
 
         OpenRUMURLProtocol.attach(client: nil)
         ExceptionHandler.uninstall()
+        ViewControllerTracker.stop()
+        sysBreadcrumbs?.stop()
         monitor?.stop()
         lifecycle?.stop()
         watchdog?.stop()
